@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 17 components having 4 levels of physical
+ The 'bdlc' package currently has 20 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -19,6 +19,8 @@
 
   3. bdlc_compactedarray
      bdlc_flathashtable
+     bdlc_linkedhashmap
+     bdlc_linkedhashset
      bdlc_packedintarrayutil
      bdlc_perfecthashmap
 
@@ -27,6 +29,7 @@
      bdlc_flathashtable_groupcontrol                                  !PRIVATE!
      bdlc_hashtable
      bdlc_indexclerk
+     bdlc_linkedhashtable
      bdlc_packedintarray
      bdlc_queue                                          !DEPRECATED!
      bdlc_ringbuffer
@@ -70,6 +73,15 @@
 :
 : 'bdlc_indexclerk':
 :      Provide a manager of reusable, non-negative integer indices.
+:
+: 'bdlc_linkedhashmap':
+:      Provide a hash map with a predictable, policy-driven element order.
+:
+: 'bdlc_linkedhashset':
+:      Provide a hash set with a predictable, policy-driven element order.
+:
+: 'bdlc_linkedhashtable':
+:      Provide a chained hash table whose entries form an ordered list.
 :
 : 'bdlc_packedintarray':
 :      Provide an extensible, packed array of integral values.
