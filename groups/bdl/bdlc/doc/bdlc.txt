@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 16 components having 4 levels of physical
+ The 'bdlc' package currently has 17 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -20,6 +20,7 @@
   3. bdlc_compactedarray
      bdlc_flathashtable
      bdlc_packedintarrayutil
+     bdlc_perfecthashmap
 
   2. bdlc_bitarray
      bdlc_flathashmap_cpp03                                           !PRIVATE!
@@ -75,6 +76,9 @@
 :
 : 'bdlc_packedintarrayutil':
 :      Provide common non-primitive operations on `bdlc::PackedIntArray`.
+:
+: 'bdlc_perfecthashmap':
+:      Provide a static map indexed by a minimal perfect hash function.
 :
 : 'bdlc_queue':                                          !DEPRECATED!
 :      Provide an in-place double-ended queue of `T` values.

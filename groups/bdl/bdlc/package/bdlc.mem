@@ -11,6 +11,7 @@ bdlc_hashtable
 bdlc_indexclerk
 bdlc_packedintarray
 bdlc_packedintarrayutil
+bdlc_perfecthashmap
 bdlc_queue
 bdlc_ringbuffer
 bdlc_ringbuffer_cpp03
