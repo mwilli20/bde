@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 14 components having 4 levels of physical
+ The 'bdlc' package currently has 16 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -28,9 +28,11 @@
      bdlc_indexclerk
      bdlc_packedintarray
      bdlc_queue                                          !DEPRECATED!
+     bdlc_ringbuffer
 
   1. bdlc_flathashset_cpp03                                           !PRIVATE!
      bdlc_flathashtable_cpp03                                         !PRIVATE!
+     bdlc_ringbuffer_cpp03                                            !PRIVATE!
 ..
 
 /Component Synopsis
@@ -76,3 +78,9 @@
 :
 : 'bdlc_queue':                                          !DEPRECATED!
 :      Provide an in-place double-ended queue of `T` values.
+:
+: 'bdlc_ringbuffer':
+:      Provide a circular buffer with a configurable overflow policy.
+:
+: 'bdlc_ringbuffer_cpp03':                                            !PRIVATE!
+:      Provide C++03 implementation for bdlc_ringbuffer.h
