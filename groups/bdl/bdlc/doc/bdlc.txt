@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 23 components having 4 levels of physical
+ The 'bdlc' package currently has 25 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -36,10 +36,12 @@
      bdlc_packedintarray
      bdlc_queue                                          !DEPRECATED!
      bdlc_ringbuffer
+     bdlc_timerwheel
 
   1. bdlc_flathashset_cpp03                                           !PRIVATE!
      bdlc_flathashtable_cpp03                                         !PRIVATE!
      bdlc_ringbuffer_cpp03                                            !PRIVATE!
+     bdlc_timerwheel_cpp03                                            !PRIVATE!
 ..
 
 /Component Synopsis
@@ -112,3 +114,9 @@
 :
 : 'bdlc_ringbuffer_cpp03':                                            !PRIVATE!
 :      Provide C++03 implementation for bdlc_ringbuffer.h
+:
+: 'bdlc_timerwheel':
+:      Provide a hierarchical timer wheel holding values by expiry tick.
+:
+: 'bdlc_timerwheel_cpp03':                                            !PRIVATE!
+:      Provide C++03 implementation for bdlc_timerwheel.h
