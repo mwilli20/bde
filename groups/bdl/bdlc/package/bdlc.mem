@@ -9,6 +9,9 @@ bdlc_flathashtable_cpp03
 bdlc_flathashtable_groupcontrol
 bdlc_hashtable
 bdlc_indexclerk
+bdlc_indexmap
+bdlc_indexmap_table
+bdlc_indexset
 bdlc_linkedhashmap
 bdlc_linkedhashset
 bdlc_linkedhashtable
