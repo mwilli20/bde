@@ -1,0 +1,50 @@
+ bdlsk.txt
+
+@PURPOSE: Provide probabilistic data structures and streaming sketches.
+
+@MNEMONIC: Basic Development Library SKetch (bdlsk)
+
+@DESCRIPTION: The 'bdlsk' ("Basic Development Library SKetch") package
+ provides probabilistic data structures (e.g., Bloom filters) that answer
+ approximate queries about large sets of keys using much less memory than an
+ exact container, together with the hashing and sizing utilities they share.
+ Every structure in the package hashes keys with a seeded 'bslh' hashing
+ algorithm through 'hashAppend', and derives the several hash values it needs
+ from a single 64-bit hash value by double hashing (see 'bdlsk_hashutil').
+
+/Hierarchical Synopsis
+/---------------------
+ The 'bdlsk' package currently has 6 components having 3 levels of physical
+ dependency.  The list below shows the hierarchical ordering of the components.
+ The order of components within each level is not architecturally significant,
+ just alphabetical.
+..
+  3. bdlsk_bloomfilter
+     bdlsk_countingbloomfilter
+
+  2. bdlsk_seededhasher
+
+  1. bdlsk_bloomfilterutil
+     bdlsk_hashutil
+     bdlsk_packedcounterarray
+..
+
+/Component Synopsis
+/------------------
+: 'bdlsk_bloomfilter':
+:      Provide a space-efficient probabilistic set-membership filter.
+:
+: 'bdlsk_bloomfilterutil':
+:      Provide sizing and estimation functions for Bloom filters.
+:
+: 'bdlsk_countingbloomfilter':
+:      Provide a probabilistic set-membership filter supporting removal.
+:
+: 'bdlsk_hashutil':
+:      Provide hashing primitives shared by probabilistic data structures.
+:
+: 'bdlsk_packedcounterarray':
+:      Provide a fixed-size array of saturating counters of any width.
+:
+: 'bdlsk_seededhasher':
+:      Provide a 64-bit hash functor seeded by a 64-bit integer.
