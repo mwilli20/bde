@@ -14,13 +14,15 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlsk' package currently has 6 components having 3 levels of physical
+ The 'bdlsk' package currently has 8 components having 3 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
 ..
   3. bdlsk_bloomfilter
      bdlsk_countingbloomfilter
+     bdlsk_countminsketch
+     bdlsk_hyperloglog
 
   2. bdlsk_seededhasher
 
@@ -40,8 +42,14 @@
 : 'bdlsk_countingbloomfilter':
 :      Provide a probabilistic set-membership filter supporting removal.
 :
+: 'bdlsk_countminsketch':
+:      Provide a Count-Min sketch estimating the frequencies of keys.
+:
 : 'bdlsk_hashutil':
 :      Provide hashing primitives shared by probabilistic data structures.
+:
+: 'bdlsk_hyperloglog':
+:      Provide a HyperLogLog sketch estimating the count of distinct keys.
 :
 : 'bdlsk_packedcounterarray':
 :      Provide a fixed-size array of saturating counters of any width.

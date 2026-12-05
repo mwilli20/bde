@@ -1,6 +1,8 @@
 bdlsk_bloomfilter
 bdlsk_bloomfilterutil
 bdlsk_countingbloomfilter
+bdlsk_countminsketch
 bdlsk_hashutil
+bdlsk_hyperloglog
 bdlsk_packedcounterarray
 bdlsk_seededhasher
