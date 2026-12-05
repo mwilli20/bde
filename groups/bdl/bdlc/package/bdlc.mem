@@ -21,5 +21,12 @@ bdlc_perfecthashmap
 bdlc_queue
 bdlc_ringbuffer
 bdlc_ringbuffer_cpp03
+bdlc_sorteduniquetag
+bdlc_sortedvectorimp
+bdlc_sortedvectorimp_cpp03
+bdlc_sortedvectormap
+bdlc_sortedvectormap_cpp03
+bdlc_sortedvectorset
+bdlc_sortedvectorset_cpp03
 bdlc_timerwheel
 bdlc_timerwheel_cpp03

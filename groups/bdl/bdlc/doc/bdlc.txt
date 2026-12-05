@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 25 components having 4 levels of physical
+ The 'bdlc' package currently has 32 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -18,6 +18,8 @@
      bdlc_flathashset
      bdlc_indexmap
      bdlc_indexset
+     bdlc_sortedvectormap
+     bdlc_sortedvectorset
 
   3. bdlc_compactedarray
      bdlc_flathashtable
@@ -26,6 +28,7 @@
      bdlc_linkedhashset
      bdlc_packedintarrayutil
      bdlc_perfecthashmap
+     bdlc_sortedvectorimp
 
   2. bdlc_bitarray
      bdlc_flathashmap_cpp03                                           !PRIVATE!
@@ -36,11 +39,15 @@
      bdlc_packedintarray
      bdlc_queue                                          !DEPRECATED!
      bdlc_ringbuffer
+     bdlc_sorteduniquetag
      bdlc_timerwheel
 
   1. bdlc_flathashset_cpp03                                           !PRIVATE!
      bdlc_flathashtable_cpp03                                         !PRIVATE!
      bdlc_ringbuffer_cpp03                                            !PRIVATE!
+     bdlc_sortedvectorimp_cpp03                                       !PRIVATE!
+     bdlc_sortedvectormap_cpp03                                       !PRIVATE!
+     bdlc_sortedvectorset_cpp03                                       !PRIVATE!
      bdlc_timerwheel_cpp03                                            !PRIVATE!
 ..
 
@@ -114,6 +121,27 @@
 :
 : 'bdlc_ringbuffer_cpp03':                                            !PRIVATE!
 :      Provide C++03 implementation for bdlc_ringbuffer.h
+:
+: 'bdlc_sorteduniquetag':
+:      Provide a tag type indicating sorted input without duplicates.
+:
+: 'bdlc_sortedvectorimp':
+:      Provide the implementation shared by the sorted-vector containers.
+:
+: 'bdlc_sortedvectorimp_cpp03':                                       !PRIVATE!
+:      Provide C++03 implementation for bdlc_sortedvectorimp.h
+:
+: 'bdlc_sortedvectormap':
+:      Provide an ordered map container stored in a sorted vector.
+:
+: 'bdlc_sortedvectormap_cpp03':                                       !PRIVATE!
+:      Provide C++03 implementation for bdlc_sortedvectormap.h
+:
+: 'bdlc_sortedvectorset':
+:      Provide an ordered set container stored in a sorted vector.
+:
+: 'bdlc_sortedvectorset_cpp03':                                       !PRIVATE!
+:      Provide C++03 implementation for bdlc_sortedvectorset.h
 :
 : 'bdlc_timerwheel':
 :      Provide a hierarchical timer wheel holding values by expiry tick.
