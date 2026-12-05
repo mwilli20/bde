@@ -160,6 +160,125 @@ NODE_TYPE *createTypedNode(int type, const bsl::allocator<>& allocator)
     return node;
 }
 
+/// Return the address of the array of child pointers of the specified
+/// `node`, and load into the specified `length` the number of entries of
+/// that array to examine.  Entries of the array may be 0 (meaning no child)
+/// for a `Node48` or `Node256`.
+Node *const *childArray(const InnerNode *node, int *length)
+{
+    switch (node->d_type) {
+      case Node::e_NODE4: {
+        *length = node->d_numChildren;
+        return cast<Node4>(node)->d_children;                         // RETURN
+      }
+      case Node::e_NODE16: {
+        *length = node->d_numChildren;
+        return cast<Node16>(node)->d_children;                        // RETURN
+      }
+      case Node::e_NODE48: {
+        *length = Node48::k_CAPACITY;
+        return cast<Node48>(node)->d_children;                        // RETURN
+      }
+      default: {
+        BSLS_ASSERT_SAFE(Node::e_NODE256 == node->d_type);
+      } break;
+    }
+    *length = Node256::k_CAPACITY;
+    return cast<Node256>(node)->d_children;
+}
+
+                         // =======================
+                         // struct TopWeightedEntry
+                         // =======================
+
+/// This `struct` is an entry of the frontier searched by
+/// `AdaptiveRadixTree_Imp::findTopWeighted`: a subtree, its (maximum)
+/// weight, and, once computed, its leaf having the smallest key.
+struct TopWeightedEntry {
+
+    // PUBLIC DATA
+    Node          *d_node_p;   // root of the subtree (a leaf or inner node)
+    bsl::uint32_t  d_weight;   // weight of `d_node_p`
+    Node          *d_first_p;  // leaf of the subtree having the smallest
+                               // key, or 0 if not yet computed
+};
+
+                          // =====================
+                          // class TopWeightedLess
+                          // =====================
+
+/// This class implements the ordering of the priority queue (a max-heap) of
+/// `findTopWeighted`: an entry has a lower priority than another if it has
+/// a smaller weight or, for equal weights, if its keys follow those of the
+/// other (the subtrees of two entries never overlap, so comparing their
+/// smallest keys suffices).  The smallest key of an entry is computed on
+/// first use, so it is computed only for entries of equal weight.
+class TopWeightedLess {
+
+    // DATA
+    const AdaptiveRadixTree_Imp *d_tree_p;  // tree searched
+
+    // PRIVATE ACCESSORS
+
+    /// Return the key of the leaf having the smallest key in the subtree of
+    /// the specified `entry`, computing (and storing in `entry`) that leaf
+    /// on first use.
+    bsl::string_view firstKey(TopWeightedEntry& entry) const;
+
+  public:
+    // CREATORS
+
+    /// Create a comparator for the entries of the specified `tree`.
+    explicit TopWeightedLess(const AdaptiveRadixTree_Imp *tree);
+
+    // ACCESSORS
+
+    /// Return `true` if the specified `lhs` has a lower priority than the
+    /// specified `rhs`, and `false` otherwise.
+    bool operator()(TopWeightedEntry& lhs, TopWeightedEntry& rhs) const;
+};
+
+                          // ---------------------
+                          // class TopWeightedLess
+                          // ---------------------
+
+// PRIVATE ACCESSORS
+bsl::string_view TopWeightedLess::firstKey(TopWeightedEntry& entry) const
+{
+    if (!entry.d_first_p) {
+        entry.d_first_p = AdaptiveRadixTree_ImpNodeUtil::minimum(
+                                                              entry.d_node_p);
+    }
+    return d_tree_p->leafKey(entry.d_first_p);
+}
+
+// CREATORS
+TopWeightedLess::TopWeightedLess(const AdaptiveRadixTree_Imp *tree)
+: d_tree_p(tree)
+{
+}
+
+// ACCESSORS
+bool TopWeightedLess::operator()(TopWeightedEntry& lhs,
+                                 TopWeightedEntry& rhs) const
+{
+    if (lhs.d_weight != rhs.d_weight) {
+        return lhs.d_weight < rhs.d_weight;                           // RETURN
+    }
+    return firstKey(rhs) < firstKey(lhs);
+}
+
+/// Append to the specified `heap`, and push onto the heap order defined by
+/// the specified `less`, an entry for the specified `node`.
+void pushEntry(bsl::vector<TopWeightedEntry> *heap,
+               const TopWeightedLess&         less,
+               Node                          *node)
+{
+    TopWeightedEntry entry = { node, node->d_weight, 0 };
+    heap->push_back(entry);
+    bsl::push_heap(heap->begin(), heap->end(), less);
+}
+
 }  // close unnamed namespace
 
                       // -------------------------------
@@ -369,6 +488,7 @@ AdaptiveRadixTree_ImpNodeUtil::copyToNewNode(InnerNode             *node,
 
     result->d_parent_p     = node->d_parent_p;
     result->d_slot         = node->d_slot;
+    result->d_weight       = node->d_weight;
     result->d_prefixLength = node->d_prefixLength;
     bsl::memcpy(result->d_prefix, node->d_prefix, k_MAX_PREFIX);
 
@@ -535,6 +655,28 @@ AdaptiveRadixTree_ImpNode *AdaptiveRadixTree_ImpNodeUtil::previous(Node *leaf)
         node = parent;
     }
     return 0;
+}
+
+bool AdaptiveRadixTree_ImpNodeUtil::recomputeWeight(InnerNode *node)
+{
+    BSLS_ASSERT_SAFE(node);
+
+    bsl::uint32_t weight = node->d_terminal_p ? node->d_terminal_p->d_weight
+                                              : 0;
+    int           length;
+    Node *const  *children = childArray(node, &length);
+
+    for (int i = 0; i < length; ++i) {
+        if (children[i] && children[i]->d_weight > weight) {
+            weight = children[i]->d_weight;
+        }
+    }
+
+    if (weight == node->d_weight) {
+        return false;                                                 // RETURN
+    }
+    node->d_weight = weight;
+    return true;
 }
 
 void AdaptiveRadixTree_ImpNodeUtil::removeChild(InnerNode     *node,
@@ -863,6 +1005,51 @@ void AdaptiveRadixTree_Imp::eraseLeaf(Node *leaf)
     }
 }
 
+void AdaptiveRadixTree_Imp::eraseWeightedLeaf(Node *leaf)
+{
+    BSLS_ASSERT_SAFE(leaf);
+    BSLS_ASSERT_SAFE(Node::e_LEAF == leaf->d_type);
+
+    InnerNode *parent = leaf->d_parent_p;
+    if (!parent || leaf->d_weight < parent->d_weight) {
+        // The maximum weight of no subtree changes.  Note that a node that
+        // `eraseLeaf` shrinks copies the (unchanged) weight of `parent`, and
+        // that a node that replaces `parent` has the weight of its own
+        // subtree.
+
+        eraseLeaf(leaf);
+        return;                                                       // RETURN
+    }
+
+    // `leaf` may hold the maximum weight of `parent` and of nodes above it.
+    // `parent` may be destroyed by `eraseLeaf`, so find what replaces it
+    // through its own parent.
+
+    const bsl::uint32_t  weight      = leaf->d_weight;
+    InnerNode           *grandparent = parent->d_parent_p;
+    const unsigned char  slot        = static_cast<unsigned char>(
+                                                             parent->d_slot);
+
+    eraseLeaf(leaf);
+
+    Node *node = grandparent ? NodeUtil::findChild(grandparent, slot)
+                             : d_root_p;
+
+    BSLS_ASSERT_SAFE(node);
+
+    if (Node::e_LEAF != node->d_type) {
+        NodeUtil::recomputeWeight(static_cast<InnerNode *>(node));
+    }
+    if (node->d_weight == weight) {
+        return;                                                       // RETURN
+    }
+
+    for (InnerNode *p = grandparent;
+         p && p->d_weight == weight && NodeUtil::recomputeWeight(p);
+         p = p->d_parent_p) {
+    }
+}
+
 void AdaptiveRadixTree_Imp::insertLeaf(const InsertLocation&  location,
                                        Node                  *leaf)
 {
@@ -1005,6 +1192,65 @@ void AdaptiveRadixTree_Imp::insertLeaf(const InsertLocation&  location,
     ++d_numLeaves;
 }
 
+void AdaptiveRadixTree_Imp::insertWeightedLeaf(
+                                          const InsertLocation&  location,
+                                          Node                  *leaf)
+{
+    BSLS_ASSERT_SAFE(leaf);
+
+    insertLeaf(location, leaf);
+
+    InnerNode *parent = leaf->d_parent_p;
+    if (!parent) {
+        return;                                                       // RETURN
+    }
+
+    const bsl::uint32_t weight = leaf->d_weight;
+
+    if (InsertLocation::e_SPLIT_LEAF   == location.d_kind
+     || InsertLocation::e_SPLIT_PREFIX == location.d_kind) {
+        // `parent` is a new `Node4` (of weight 0) holding `leaf` and the
+        // node it split, whose weight its ancestors already account for.
+
+        NodeUtil::recomputeWeight(parent);
+    }
+    else if (parent->d_weight < weight) {
+        parent->d_weight = weight;
+    }
+
+    for (InnerNode *p = parent->d_parent_p;
+         p && p->d_weight < weight;
+         p = p->d_parent_p) {
+        p->d_weight = weight;
+    }
+}
+
+void AdaptiveRadixTree_Imp::setLeafWeight(Node *leaf, bsl::uint32_t weight)
+{
+    BSLS_ASSERT_SAFE(leaf);
+    BSLS_ASSERT_SAFE(Node::e_LEAF == leaf->d_type);
+
+    const bsl::uint32_t oldWeight = leaf->d_weight;
+
+    leaf->d_weight = weight;
+
+    if (oldWeight < weight) {
+        for (InnerNode *p = leaf->d_parent_p;
+             p && p->d_weight < weight;
+             p = p->d_parent_p) {
+            p->d_weight = weight;
+        }
+    }
+    else {
+        // Only nodes whose maximum was `oldWeight` can change.
+
+        for (InnerNode *p = leaf->d_parent_p;
+             p && p->d_weight == oldWeight && NodeUtil::recomputeWeight(p);
+             p = p->d_parent_p) {
+        }
+    }
+}
+
 void AdaptiveRadixTree_Imp::swap(AdaptiveRadixTree_Imp& other)
 {
     BSLS_ASSERT_SAFE(d_allocator   == other.d_allocator);
@@ -1142,6 +1388,98 @@ AdaptiveRadixTree_ImpNode *AdaptiveRadixTree_Imp::findInsertLocation(
         node = child;
         ++depth;
     }
+}
+
+AdaptiveRadixTree_ImpNode *
+AdaptiveRadixTree_Imp::findPrefixSubtree(const bsl::string_view& prefix) const
+{
+    Node        *node  = d_root_p;
+    bsl::size_t  depth = 0;
+
+    while (node) {
+        if (Node::e_LEAF == node->d_type) {
+            const bsl::string_view leafKey = d_leafKey(node);
+            if (leafKey.size() >= prefix.size()
+             && 0 == bsl::memcmp(leafKey.data(),
+                                 prefix.data(),
+                                 prefix.size())) {
+                return node;                                          // RETURN
+            }
+            return 0;                                                 // RETURN
+        }
+
+        InnerNode         *inner     = static_cast<InnerNode *>(node);
+        const bsl::size_t  available = prefix.size() - depth;
+        const bsl::size_t  mismatch  = prefixMismatch(inner, prefix, depth);
+
+        if (mismatch < bsl::min(inner->d_prefixLength, available)) {
+            return 0;                                                 // RETURN
+        }
+
+        if (inner->d_prefixLength >= available) {
+            // `prefix` is exhausted: every key of this subtree begins with
+            // it.
+
+            return node;                                              // RETURN
+        }
+
+        depth += inner->d_prefixLength;
+        node   = NodeUtil::findChild(
+                                  inner,
+                                  static_cast<unsigned char>(prefix[depth]));
+        ++depth;
+    }
+    return 0;
+}
+
+void AdaptiveRadixTree_Imp::findTopWeighted(
+                                     bsl::vector<Node *>     *result,
+                                     const bsl::string_view&  prefix,
+                                     bsl::size_t              k) const
+{
+    BSLS_ASSERT(result);
+
+    // Best-first search: the frontier is a max-heap of disjoint subtrees
+    // ordered by weight (then key).  The weight of a subtree is that of one
+    // of its leaves, and no leaf of a subtree weighs more, so a leaf at the
+    // top of the heap is the next leaf in the requested order, and a subtree
+    // is expanded only if its weight is at least that of the `k`th leaf
+    // found.
+
+    bsl::vector<Node *> leaves(result->get_allocator());
+    Node               *start = k ? findPrefixSubtree(prefix) : 0;
+
+    if (start) {
+        bsl::vector<TopWeightedEntry> heap(result->get_allocator());
+        const TopWeightedLess         less(this);
+
+        pushEntry(&heap, less, start);
+        while (!heap.empty() && leaves.size() < k) {
+            bsl::pop_heap(heap.begin(), heap.end(), less);
+            Node *node = heap.back().d_node_p;
+            heap.pop_back();
+
+            if (Node::e_LEAF == node->d_type) {
+                leaves.push_back(node);
+                continue;                                           // CONTINUE
+            }
+
+            const InnerNode *inner = static_cast<InnerNode *>(node);
+            if (inner->d_terminal_p) {
+                pushEntry(&heap, less, inner->d_terminal_p);
+            }
+
+            int          length;
+            Node *const *children = childArray(inner, &length);
+            for (int i = 0; i < length; ++i) {
+                if (children[i]) {
+                    pushEntry(&heap, less, children[i]);
+                }
+            }
+        }
+    }
+
+    result->swap(leaves);
 }
 
 AdaptiveRadixTree_ImpNode *

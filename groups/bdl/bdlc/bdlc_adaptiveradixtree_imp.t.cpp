@@ -9,12 +9,15 @@
 #include <bslma_testallocatorexception.h>
 
 #include <bsls_asserttest.h>
+#include <bsls_types.h>
 
 #include <bsl_algorithm.h>
 #include <bsl_cstdio.h>
+#include <bsl_cstdint.h>
 #include <bsl_cstdlib.h>
 #include <bsl_cstring.h>
 #include <bsl_iostream.h>
+#include <bsl_map.h>
 #include <bsl_string.h>
 #include <bsl_string_view.h>
 #include <bsl_vector.h>
@@ -57,16 +60,22 @@ using namespace bsl;
 // [ 5] Node *minimum(Node *node);
 // [ 5] Node *next(Node *leaf);
 // [ 5] Node *previous(Node *leaf);
+// [11] bool recomputeWeight(InnerNode *node);
 //
 // AdaptiveRadixTree_Imp
 // [ 4] AdaptiveRadixTree_Imp(LeafKeyFunction, LeafDeleter, const alloc&);
 // [ 4] ~AdaptiveRadixTree_Imp();
 // [ 7] void clear();
 // [ 6] void eraseLeaf(Node *leaf);
+// [11] void eraseWeightedLeaf(Node *leaf);
 // [ 4] void insertLeaf(const InsertLocation& location, Node *leaf);
+// [11] void insertWeightedLeaf(const InsertLocation&, Node *leaf);
+// [11] void setLeafWeight(Node *leaf, bsl::uint32_t weight);
 // [ 7] void swap(AdaptiveRadixTree_Imp& other);
 // [ 4] Node *find(const string_view& key) const;
 // [ 4] Node *findInsertLocation(Location *, const string_view&) const;
+// [11] Node *findPrefixSubtree(const string_view& prefix) const;
+// [11] void findTopWeighted(vector<Node*> *, const string_view&, size_t);
 // [ 5] Node *first() const;
 // [ 5] Node *last() const;
 // [ 4] string_view leafKey(const Node *leaf) const;
@@ -84,7 +93,9 @@ using namespace bsl;
 // [ 1] BREATHING TEST
 // [ 9] CONCERN: exception safety of `insertLeaf` and `eraseLeaf`
 // [10] CONCERN: precondition violations are detected
-// [11] USAGE EXAMPLE (none: the component is not for direct client use)
+// [11] CONCERN: the weight costs no memory (`sizeof(InnerNode) == 48`)
+// [11] CONCERN: exception safety of the weighted operations
+// [12] USAGE EXAMPLE (none: the component is not for direct client use)
 
 // ============================================================================
 //                     STANDARD BDE ASSERT TEST FUNCTION
@@ -470,6 +481,169 @@ int grownType(int numChildren)
          :                     Node::e_NODE256;
 }
 
+typedef bsl::map<bsl::string, bsl::uint32_t> WeightModel;  // key -> weight
+
+/// Insert the specified `key` having the specified `weight` into the
+/// specified `tree` using `insertWeightedLeaf`, and return `true`, or
+/// return `false` (and leave `tree` unchanged) if `key` is already present.
+/// If an exception is thrown, `tree` is unchanged and no memory is leaked.
+bool insertWeightedKey(Obj                     *tree,
+                       const bsl::string_view&  key,
+                       bsl::uint32_t            weight)
+{
+    Location location;
+    if (tree->findInsertLocation(&location, key)) {
+        return false;                                                 // RETURN
+    }
+    TestLeaf *leaf = makeLeaf(key, tree->get_allocator());
+    leaf->d_weight = weight;
+    try {
+        tree->insertWeightedLeaf(location, leaf);
+    }
+    catch (...) {
+        testLeafDelete(leaf, tree->get_allocator());
+        throw;
+    }
+    return true;
+}
+
+/// Erase the specified `key` from the specified `tree` using
+/// `eraseWeightedLeaf`, and return `true`, or return `false` if `key` is
+/// not present.
+bool eraseWeightedKey(Obj *tree, const bsl::string_view& key)
+{
+    Node *leaf = tree->find(key);
+    if (!leaf) {
+        return false;                                                 // RETURN
+    }
+    tree->eraseWeightedLeaf(leaf);
+    return true;
+}
+
+/// Return the number of inner nodes of the subtree rooted at the specified
+/// `node` whose weight is not the maximum of the weights of their entries,
+/// plus the number of leaves whose weight differs from that of their key in
+/// the specified `model`, using the specified `tree` to obtain keys.
+int verifyWeightsRec(const Obj&         tree,
+                     const Node        *node,
+                     const WeightModel& model)
+{
+    if (Node::e_LEAF == node->d_type) {
+        WeightModel::const_iterator it =
+                     model.find(bsl::string(tree.leafKey(node), g_scratch_p));
+        return it == model.end() || it->second != node->d_weight ? 1 : 0;
+                                                                      // RETURN
+    }
+    const InnerNode *inner  = static_cast<const InnerNode *>(node);
+    int              errors = 0;
+    bsl::uint32_t    max    = 0;
+    if (inner->d_terminal_p) {
+        max     = inner->d_terminal_p->d_weight;
+        errors += verifyWeightsRec(tree, inner->d_terminal_p, model);
+    }
+    for (int b = 0; b < 256; ++b) {
+        const Node *child = Util::findChild(inner,
+                                            static_cast<unsigned char>(b));
+        if (child) {
+            max     = bsl::max(max, child->d_weight);
+            errors += verifyWeightsRec(tree, child, model);
+        }
+    }
+    return errors + (max == inner->d_weight ? 0 : 1);
+}
+
+/// Return `true` if the specified `tree` satisfies every structural
+/// invariant (see `verify`), holds exactly the keys of the specified
+/// `model` with their weights, and every inner node's weight is the maximum
+/// weight of its subtree, and `false` otherwise.  Optionally specify
+/// `strict` (see `verify`).
+bool verifyWeighted(const Obj&         tree,
+                    const WeightModel& model,
+                    bool               strict = true)
+{
+    Model keys(g_scratch_p);
+    for (WeightModel::const_iterator it = model.begin();
+         it != model.end();
+         ++it) {
+        keys.push_back(it->first);
+    }
+    if (!verify(tree, keys, strict)) {
+        return false;                                                 // RETURN
+    }
+    return !tree.root() || 0 == verifyWeightsRec(tree, tree.root(), model);
+}
+
+/// This `struct` is an element of the brute-force top-k computation.
+struct WeightedKey {
+    bsl::uint32_t    d_weight;
+    bsl::string_view d_key;  // refers to a key of the model
+
+    /// Return `true` if this element precedes the specified `rhs` in the
+    /// order of `findTopWeighted` (decreasing weight, then increasing key).
+    bool operator<(const WeightedKey& rhs) const
+    {
+        return d_weight != rhs.d_weight ? d_weight > rhs.d_weight
+                                        : d_key < rhs.d_key;
+    }
+};
+
+/// Return `true` if `findTopWeighted` on the specified `tree` for the
+/// specified `prefix` and `k` returns the same leaves, in the same order,
+/// as a brute-force computation on the specified `model`, and `false`
+/// otherwise.  Also check that `findPrefixSubtree(prefix)` returns the
+/// subtree holding exactly the keys of `model` beginning with `prefix`.
+bool checkTopWeighted(const Obj&              tree,
+                      const WeightModel&      model,
+                      const bsl::string_view& prefix,
+                      bsl::size_t             k)
+{
+    bsl::vector<WeightedKey> expected(g_scratch_p);
+    Model                    matching(g_scratch_p);
+    for (WeightModel::const_iterator it = model.begin();
+         it != model.end();
+         ++it) {
+        if (it->first.size() >= prefix.size()
+         && bsl::string_view(it->first).substr(0, prefix.size()) == prefix) {
+            WeightedKey e = { it->second, it->first };
+            expected.push_back(e);
+            matching.push_back(it->first);
+        }
+    }
+    bsl::sort(expected.begin(), expected.end());
+    if (expected.size() > k) {
+        expected.erase(expected.begin() + k, expected.end());
+    }
+
+    bsl::vector<Node *> result(g_scratch_p);
+    result.push_back(0);  // discarded by `findTopWeighted`
+    tree.findTopWeighted(&result, prefix, k);
+    if (result.size() != expected.size()) {
+        return false;                                                 // RETURN
+    }
+    for (bsl::size_t i = 0; i < result.size(); ++i) {
+        if (tree.leafKey(result[i]) != expected[i].d_key
+         || result[i]->d_weight != expected[i].d_weight) {
+            return false;                                             // RETURN
+        }
+    }
+
+    Node *subtree = tree.findPrefixSubtree(prefix);
+    if (!subtree) {
+        return matching.empty();                                      // RETURN
+    }
+    Node        *last = Util::maximum(subtree);
+    bsl::size_t  i    = 0;
+    for (Node *p = Util::minimum(subtree); ; p = Util::next(p), ++i) {
+        if (i >= matching.size() || tree.leafKey(p) != matching[i]) {
+            return false;                                             // RETURN
+        }
+        if (p == last) {
+            break;
+        }
+    }
+    return i + 1 == matching.size();
+}
+
 }  // close unnamed namespace
 
 // ============================================================================
@@ -500,7 +674,7 @@ int main(int argc, char *argv[])
     g_scratch_p = &sa;
 
     switch (test) { case 0:  // Zero is always the leading case.
-      case 11: {
+      case 12: {
         // --------------------------------------------------------------------
         // USAGE EXAMPLE
         //   This component is not intended for direct client use and has no
@@ -518,6 +692,341 @@ int main(int argc, char *argv[])
 
         if (verbose) printf("\nUSAGE EXAMPLE"
                             "\n=============\n");
+      } break;
+      case 11: {
+        // --------------------------------------------------------------------
+        // TESTING WEIGHTED OPERATIONS
+        //
+        // Concerns:
+        // 1. The weight occupies padding: `sizeof(Node)` and
+        //    `sizeof(InnerNode)` are 16 and 48 on 64-bit platforms (so
+        //    `bdlc::AdaptiveRadixTree` pays no memory for weights).
+        //
+        // 2. `createNode` creates a node of weight 0, and `copyToNewNode`
+        //    copies the weight.
+        //
+        // 3. `recomputeWeight` sets the weight of a node of each type to the
+        //    maximum of the weights of its terminal leaf and children (0 if
+        //    none), and returns whether it changed.
+        //
+        // 4. After every `insertWeightedLeaf`, `eraseWeightedLeaf`, and
+        //    `setLeafWeight` (raising, lowering, or keeping the weight), the
+        //    weight of every inner node is the maximum weight of its
+        //    subtree, including after splits of leaves and prefixes, growth,
+        //    shrinkage, and replacement of a node by its last entry.
+        //
+        // 5. `findPrefixSubtree` returns the root of the subtree holding
+        //    exactly the keys beginning with the prefix (including the empty
+        //    prefix and prefixes ending inside a compressed path longer than
+        //    the 8 stored bytes), or 0 if there are none.
+        //
+        // 6. `findTopWeighted` returns the `k` heaviest leaves having the
+        //    prefix, by decreasing weight and then increasing key, for `k`
+        //    of 0, 1, and more than the number of matches, discarding the
+        //    previous contents of `result`.
+        //
+        // 7. `findTopWeighted` takes temporary memory from the allocator of
+        //    `result` only, and leaves `result` unchanged if an exception is
+        //    thrown; `insertWeightedLeaf` leaves the tree unchanged if an
+        //    exception is thrown, and `eraseWeightedLeaf` does not throw if
+        //    shrinking a node fails.
+        //
+        // Plan:
+        // 1. Check `sizeof` on 64-bit platforms.  (C-1)
+        //
+        // 2. Create a node of each type, check its weight, give it stand-in
+        //    leaves of various weights, and check `recomputeWeight` and
+        //    `copyToNewNode` (to a larger type).  (C-2,3)
+        //
+        // 3. For several seeds and weight ranges (including ranges small
+        //    enough to cause many ties), apply random weighted insertions,
+        //    erasures, and weight changes, and after each verify the tree
+        //    and its weights against a model; periodically compare
+        //    `findTopWeighted` and `findPrefixSubtree` with a brute-force
+        //    computation for random prefixes and `k`.  Then erase every key.
+        //    (C-4..6)
+        //
+        // 4. Build trees whose nodes are of each type and repeat the
+        //    comparison, with all weights equal and with distinct weights.
+        //    (C-4..6)
+        //
+        // 5. Use a separate allocator for the result of `findTopWeighted`,
+        //    and run `insertWeightedLeaf`, `eraseWeightedLeaf`, and
+        //    `findTopWeighted` within the exception-test macros.  (C-7)
+        //
+        // Testing:
+        //   bool recomputeWeight(InnerNode *node);
+        //   void eraseWeightedLeaf(Node *leaf);
+        //   void insertWeightedLeaf(const InsertLocation&, Node *leaf);
+        //   void setLeafWeight(Node *leaf, bsl::uint32_t weight);
+        //   Node *findPrefixSubtree(const string_view& prefix) const;
+        //   void findTopWeighted(vector<Node*> *, const string_view&, size_t);
+        //   CONCERN: the weight costs no memory (`sizeof(InnerNode) == 48`)
+        //   CONCERN: exception safety of the weighted operations
+        // --------------------------------------------------------------------
+
+        if (verbose) printf("\nTESTING WEIGHTED OPERATIONS"
+                            "\n===========================\n");
+
+        bslma::TestAllocator oa("object", veryVeryVeryVerbose);
+
+        if (verbose) printf("\tLayout.\n");
+        if (8 == sizeof(void *)) {
+            ASSERTV(sizeof(Node), 16 == sizeof(Node));
+            ASSERTV(sizeof(InnerNode), 48 == sizeof(InnerNode));
+        }
+
+        if (verbose) printf("\t`recomputeWeight` and `copyToNewNode`.\n");
+        {
+            static const int TYPES[] = { Node::e_NODE4,
+                                         Node::e_NODE16,
+                                         Node::e_NODE48,
+                                         Node::e_NODE256 };
+            for (int ti = 0; ti < 4; ++ti) {
+                const int  TYPE = TYPES[ti];
+                const int  CAP  = Util::capacity(TYPE);
+                InnerNode *n    = Util::createNode(TYPE, &oa);
+                ASSERTV(TYPE, 0 == n->d_weight);
+                ASSERTV(TYPE, false == Util::recomputeWeight(n));
+
+                bsl::vector<TestLeaf> leaves(CAP + 1, &sa);
+                for (int i = 0; i <= CAP; ++i) {
+                    leaves[i].d_type   = Node::e_LEAF;
+                    leaves[i].d_weight = static_cast<bsl::uint32_t>(
+                                                         (i * 37 + 11) % 101);
+                }
+                leaves[CAP].d_weight = 0xFFFFFFFFU;
+
+                bsl::uint32_t max = 0;
+                for (int i = 0; i < CAP; ++i) {
+                    // Spread the key bytes to exercise `Node48` indexing.
+
+                    Util::addChild(n,
+                                   static_cast<unsigned char>(255 - i),
+                                   &leaves[i]);
+                    const bool changed = leaves[i].d_weight > max;
+                    max = bsl::max(max, leaves[i].d_weight);
+                    ASSERTV(TYPE, i, changed == Util::recomputeWeight(n));
+                    ASSERTV(TYPE, i, max == n->d_weight);
+                }
+                ASSERTV(TYPE, false == Util::recomputeWeight(n));
+
+                n->d_terminal_p        = &leaves[CAP];
+                leaves[CAP].d_parent_p = n;
+                ASSERTV(TYPE, true == Util::recomputeWeight(n));
+                ASSERTV(TYPE, 0xFFFFFFFFU == n->d_weight);
+
+                if (Node::e_NODE256 != TYPE) {
+                    InnerNode *m = Util::copyToNewNode(n, TYPE + 1, &oa);
+                    ASSERTV(TYPE, 0xFFFFFFFFU == m->d_weight);
+                    Util::destroyNode(m, &oa);
+                }
+                InnerNode *m = Util::copyToNewNode(n, TYPE, &oa);
+                ASSERTV(TYPE, 0xFFFFFFFFU == m->d_weight);
+
+                m->d_terminal_p = 0;
+                ASSERTV(TYPE, true == Util::recomputeWeight(m));
+                ASSERTV(TYPE, max == m->d_weight);
+                Util::removeChild(m, 255);
+                Util::recomputeWeight(m);
+                bsl::uint32_t max2 = 0;
+                for (int i = 1; i < CAP; ++i) {
+                    max2 = bsl::max(max2, leaves[i].d_weight);
+                }
+                ASSERTV(TYPE, max2 == m->d_weight);
+                Util::destroyNode(m, &oa);
+                Util::destroyNode(n, &oa);
+            }
+            ASSERT(0 == oa.numBlocksInUse());
+        }
+
+        if (verbose) printf("\tRandom operations against a model.\n");
+        {
+            static const bsl::uint32_t MODULI[] = { 1, 3, 1000, 0 };
+                                                       // 0: full 32-bit range
+            for (int mi = 0; mi < 4; ++mi) {
+            for (unsigned int seed = 1; seed <= 2; ++seed) {
+                const bsl::uint32_t MOD   = MODULI[mi];
+                unsigned int        state = seed * 7919 + mi;
+                Obj                 mX(&testLeafKey, &testLeafDelete, &oa);
+                const Obj&          X = mX;
+                WeightModel         model(&sa);
+                bsl::string         key(&sa);
+
+                for (int op = 0; op < 1500; ++op) {
+                    randomKey(&key, &state);
+                    const unsigned int  r = nextRandom(&state) % 10;
+                    bsl::uint32_t       w = (nextRandom(&state) << 8)
+                                          ^ nextRandom(&state);
+                    if (MOD) {
+                        w %= MOD;
+                    }
+                    if (r < 5) {
+                        const bool isNew = 0 == model.count(key);
+                        ASSERTV(mi, seed, op,
+                                isNew == insertWeightedKey(&mX, key, w));
+                        if (isNew) {
+                            model[key] = w;
+                        }
+                    }
+                    else if (r < 7) {
+                        ASSERTV(mi, seed, op,
+                                (0 != model.erase(key))
+                                               == eraseWeightedKey(&mX, key));
+                    }
+                    else if (!model.empty()) {
+                        // Change the weight of a present key: raise, lower,
+                        // or keep it.
+
+                        WeightModel::iterator it = model.lower_bound(key);
+                        if (it == model.end()) {
+                            it = model.begin();
+                        }
+                        const bsl::uint32_t nw = 0 == r % 3 ? it->second : w;
+                        mX.setLeafWeight(X.find(it->first), nw);
+                        it->second = nw;
+                    }
+                    ASSERTV(mi, seed, op, verifyWeighted(X, model));
+
+                    if (0 == op % 10) {
+                        static const bsl::size_t KS[] = { 0, 1, 2, 5, 1000 };
+
+                        bsl::string prefix(key, &sa);
+                        prefix.resize(nextRandom(&state) % (key.size() + 1));
+                        for (int ki = 0; ki < 5; ++ki) {
+                            ASSERTV(mi, seed, op, prefix, KS[ki],
+                                 checkTopWeighted(X, model, prefix, KS[ki]));
+                        }
+                        ASSERTV(mi, seed, op,
+                                checkTopWeighted(X, model, "", 3));
+                    }
+                }
+                while (!model.empty()) {
+                    const bsl::string k(model.begin()->first, &sa);
+                    ASSERTV(mi, seed, eraseWeightedKey(&mX, k));
+                    model.erase(model.begin());
+                    ASSERTV(mi, seed, verifyWeighted(X, model));
+                }
+                ASSERTV(mi, seed, 0 == X.size());
+            }
+            }
+            ASSERT(0 == oa.numBlocksInUse());
+        }
+
+        if (verbose) printf("\tNodes of each type.\n");
+        {
+            static const int NUMS[] = { 2, 4, 5, 16, 17, 48, 49, 256 };
+            for (int ni = 0; ni < 8; ++ni) {
+            for (int distinct = 0; distinct < 2; ++distinct) {
+                const int   N = NUMS[ni];
+                Obj         mX(&testLeafKey, &testLeafDelete, &oa);
+                const Obj&  X = mX;
+                WeightModel model(&sa);
+
+                for (int i = 0; i < N; ++i) {
+                    // Keys "stemstemstem" + byte + "xy"; one key ends at
+                    // the branching position (a terminal leaf).
+
+                    bsl::string key("stemstemstem", &sa);
+                    key.push_back(static_cast<char>((i * 97) % 256));
+                    key.append("xy");
+                    const bsl::uint32_t w = distinct
+                                     ? static_cast<bsl::uint32_t>(i * 13 % N)
+                                     : 7;
+                    ASSERTV(N, i, insertWeightedKey(&mX, key, w));
+                    model[key] = w;
+                }
+                ASSERTV(N, insertWeightedKey(&mX, "stemstemstem", 5));
+                model["stemstemstem"] = 5;
+                ASSERTV(N, verifyWeighted(X, model));
+
+                static const char *PREFIXES[] = { "", "s", "stemstem",
+                                                  "stemstemste",
+                                                  "stemstemstem",
+                                                  "stemstemstemx", "t" };
+                for (int pi = 0; pi < 7; ++pi) {
+                    for (bsl::size_t k = 0; k <= 4; ++k) {
+                        ASSERTV(N, pi, k, checkTopWeighted(X,
+                                                           model,
+                                                           PREFIXES[pi],
+                                                           k));
+                    }
+                    ASSERTV(N, pi, checkTopWeighted(X,
+                                                    model,
+                                                    PREFIXES[pi],
+                                                    300));
+                }
+
+                // Lower the heaviest leaves one at a time, then erase.
+
+                for (int i = 0; i < N; ++i) {
+                    bsl::vector<Node *> top(&sa);
+                    X.findTopWeighted(&top, "", 1);
+                    ASSERTV(N, 1 == top.size());
+                    const bsl::string k(X.leafKey(top[0]), &sa);
+                    mX.setLeafWeight(top[0], 0);
+                    model[k] = 0;
+                    ASSERTV(N, i, verifyWeighted(X, model));
+                }
+                for (int i = 0; i < N; ++i) {
+                    bsl::string key("stemstemstem", &sa);
+                    key.push_back(static_cast<char>((i * 97) % 256));
+                    key.append("xy");
+                    ASSERTV(N, i, eraseWeightedKey(&mX, key));
+                    model.erase(key);
+                    ASSERTV(N, i, verifyWeighted(X, model));
+                    ASSERTV(N, i, checkTopWeighted(X, model, "stem", 3));
+                }
+            }
+            }
+            ASSERT(0 == oa.numBlocksInUse());
+        }
+
+        if (verbose) printf("\tAllocators and exception safety.\n");
+        {
+            bslma::TestAllocator ra("result", veryVeryVeryVerbose);
+            Obj                  mX(&testLeafKey, &testLeafDelete, &oa);
+            const Obj&           X = mX;
+            WeightModel          model(&sa);
+
+            for (int b = 0; b < 256; ++b) {
+                bsl::string key("q", &sa);
+                key.push_back(static_cast<char>(b));
+                const bsl::uint32_t w = static_cast<bsl::uint32_t>(b % 17);
+
+                BSLMA_TESTALLOCATOR_EXCEPTION_TEST_BEGIN(oa) {
+                    ASSERTV(b, verifyWeighted(X, model));
+                    ASSERTV(b, insertWeightedKey(&mX, key, w));
+                } BSLMA_TESTALLOCATOR_EXCEPTION_TEST_END
+                model[key] = w;
+                ASSERTV(b, verifyWeighted(X, model));
+            }
+
+            const bsls::Types::Int64 numObjectAllocations =
+                                                       oa.numAllocations();
+
+            bsl::vector<Node *> result(&ra);
+            result.push_back(X.root());
+            BSLMA_TESTALLOCATOR_EXCEPTION_TEST_BEGIN(ra) {
+                ASSERT(1 == result.size() && X.root() == result[0]);
+                X.findTopWeighted(&result, "q", 20);
+            } BSLMA_TESTALLOCATOR_EXCEPTION_TEST_END
+            ASSERT(20 == result.size());
+            ASSERT(checkTopWeighted(X, model, "q", 20));
+            ASSERT(numObjectAllocations == oa.numAllocations());
+
+            for (int b = 0; b < 256; ++b) {
+                bsl::string key("q", &sa);
+                key.push_back(static_cast<char>(b));
+
+                BSLMA_TESTALLOCATOR_EXCEPTION_TEST_BEGIN(oa) {
+                    ASSERTV(b, eraseWeightedKey(&mX, key));
+                } BSLMA_TESTALLOCATOR_EXCEPTION_TEST_END
+                model.erase(key);
+                ASSERTV(b, verifyWeighted(X, model, false));
+            }
+        }
+        ASSERT(0 == oa.numBlocksInUse());
       } break;
       case 10: {
         // --------------------------------------------------------------------
@@ -561,6 +1070,18 @@ int main(int argc, char *argv[])
             ASSERT_SAFE_PASS(mX.findInsertLocation(&location, "x"));
             ASSERT_SAFE_FAIL(mX.insertLeaf(location, 0));
             ASSERT_SAFE_FAIL(mX.insertLeaf(location, root));
+            ASSERT_SAFE_FAIL(mX.insertWeightedLeaf(location, 0));
+            ASSERT_SAFE_FAIL(mX.insertWeightedLeaf(location, root));
+            ASSERT_SAFE_FAIL(mX.eraseWeightedLeaf(root));
+            ASSERT_SAFE_FAIL(mX.eraseWeightedLeaf(0));
+            ASSERT_SAFE_FAIL(mX.setLeafWeight(root, 1));
+            ASSERT_SAFE_FAIL(mX.setLeafWeight(0, 1));
+            ASSERT_SAFE_FAIL(Util::recomputeWeight(0));
+            ASSERT_SAFE_PASS(Util::recomputeWeight(root));
+
+            bsl::vector<Node *> result(&oa);
+            ASSERT_FAIL(mX.findTopWeighted(0, "a", 1));
+            ASSERT_PASS(mX.findTopWeighted(&result, "a", 1));
 
             ASSERT_SAFE_PASS(Util::childAfter(root, -1));
             ASSERT_SAFE_PASS(Util::childAfter(root, 255));

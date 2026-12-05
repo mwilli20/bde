@@ -18,7 +18,7 @@ BSLS_IDENT("$Id: $")
 //  bdlc::AdaptiveRadixTree_ImpInsertLocation: where a new leaf is to be linked
 //  bdlc::AdaptiveRadixTree_Imp: type-independent adaptive radix tree
 //
-//@SEE_ALSO: bdlc_adaptiveradixtree
+//@SEE_ALSO: bdlc_adaptiveradixtree, bdlc_weightedadaptiveradixtree
 //
 //@DESCRIPTION: This component provides the node types, node utilities, and
 // the (non-template) tree algorithms of an Adaptive Radix Tree (ART), as
@@ -76,12 +76,30 @@ BSLS_IDENT("$Id: $")
 // (the key byte, or `k_TERMINAL_SLOT`).  This permits iteration, erasure, and
 // restructuring without recursion and without auxiliary storage.
 //
+///Weights
+///-------
+// Every node has a `d_weight` field, held in what would otherwise be padding
+// of the node header (so it costs no memory).  The weighted operations
+// (`insertWeightedLeaf`, `eraseWeightedLeaf`, `setLeafWeight`, and
+// `findTopWeighted`), used by `bdlc::WeightedAdaptiveRadixTree` (see
+// `bdlc_weightedadaptiveradixtree`), treat the `d_weight` of a leaf as its
+// weight and maintain the `d_weight` of each inner node as the maximum
+// weight of the leaves of its subtree (0 for a node created by
+// `createNode`), which lets `findTopWeighted` skip subtrees that cannot hold
+// one of the leaves it seeks.  The other operations neither read nor
+// maintain `d_weight` (except that `copyToNewNode` copies it), so a tree
+// that uses only them pays nothing for weights.  A tree must use either the
+// weighted insertion and erasure operations or the unweighted ones
+// throughout.
+//
 ///Exception Safety
 ///----------------
 // `AdaptiveRadixTree_Imp::insertLeaf` allocates at most one inner node, and
 // does so before modifying the tree, providing the strong guarantee.
 // `AdaptiveRadixTree_Imp::eraseLeaf` does not throw: if allocation of a
-// smaller node fails while shrinking, the larger node is retained.
+// smaller node fails while shrinking, the larger node is retained.  The same
+// holds for `insertWeightedLeaf` and `eraseWeightedLeaf`; `setLeafWeight`
+// does not throw, and `findTopWeighted` provides the strong guarantee.
 //
 ///Usage
 ///-----
@@ -98,6 +116,7 @@ BSLS_IDENT("$Id: $")
 #include <bsl_cstddef.h>
 #include <bsl_cstdint.h>
 #include <bsl_string_view.h>
+#include <bsl_vector.h>
 
 namespace BloombergLP {
 namespace bdlc {
@@ -135,6 +154,12 @@ struct AdaptiveRadixTree_ImpNode {
                                                  // `k_TERMINAL_SLOT`
 
     bsl::uint8_t                    d_type;      // `Type` of this node
+
+    bsl::uint32_t                   d_weight;    // weight of a leaf, or
+                                                 // maximum weight of the
+                                                 // leaves of the subtree of
+                                                 // an inner node (see
+                                                 // {Weights})
 };
 
                     // ====================================
@@ -300,6 +325,12 @@ struct AdaptiveRadixTree_ImpNodeUtil {
     /// Return the child of the specified `node` for the specified key
     /// `byte`, or 0 if there is no such child.
     static Node *findChild(const InnerNode *node, unsigned char byte);
+
+    /// Set the weight (`d_weight`) of the specified `node` to the maximum
+    /// of the weights of its terminal leaf and children (or to 0 if it has
+    /// neither), and return `true` if the weight changed, and `false`
+    /// otherwise.  See {Weights}.
+    static bool recomputeWeight(InnerNode *node);
 
     /// Return `true` if the specified `node` holds as many children as its
     /// type allows, and `false` otherwise.
@@ -467,6 +498,13 @@ class AdaptiveRadixTree_Imp {
     /// that this method does not throw.
     void eraseLeaf(Node *leaf);
 
+    /// Remove the specified `leaf` from this tree and destroy it, as
+    /// `eraseLeaf` does, and update the weights of the inner nodes above
+    /// `leaf` (see {Weights}).  The behavior is undefined unless `leaf` is
+    /// a leaf of this tree and the weights of this tree are maintained.
+    /// Note that this method does not throw.
+    void eraseWeightedLeaf(Node *leaf);
+
     /// Link the specified `leaf` into this tree at the specified
     /// `location`, which was loaded by `findInsertLocation` for the key of
     /// `leaf`, with no intervening modification of this tree.  The tree
@@ -475,6 +513,21 @@ class AdaptiveRadixTree_Imp {
     /// is undefined unless `leaf` was allocated from the allocator of this
     /// tree and has its `d_type` set to `Node::e_LEAF`.
     void insertLeaf(const InsertLocation& location, Node *leaf);
+
+    /// Link the specified `leaf` into this tree at the specified
+    /// `location`, as `insertLeaf` does, and update the weights of the
+    /// inner nodes above `leaf` for the weight (`d_weight`) of `leaf` (see
+    /// {Weights}).  If an exception is thrown, this tree is unchanged and
+    /// the caller retains ownership of `leaf`.  The behavior is undefined
+    /// unless the requirements of `insertLeaf` are met and the weights of
+    /// this tree are maintained.
+    void insertWeightedLeaf(const InsertLocation& location, Node *leaf);
+
+    /// Set the weight of the specified `leaf` to the specified `weight`,
+    /// and update the weights of the inner nodes above `leaf` (see
+    /// {Weights}).  The behavior is undefined unless `leaf` is a leaf of
+    /// this tree and the weights of this tree are maintained.
+    void setLeafWeight(Node *leaf, bsl::uint32_t weight);
 
     /// Efficiently exchange the value of this object with that of the
     /// specified `other` object.  The behavior is undefined unless this
@@ -493,6 +546,25 @@ class AdaptiveRadixTree_Imp {
     /// having `key` is to be linked, and return 0.
     Node *findInsertLocation(InsertLocation          *location,
                              const bsl::string_view&  key) const;
+
+    /// Return the root of the subtree of this tree whose leaves are exactly
+    /// the leaves of this tree whose keys begin with the specified
+    /// `prefix` (a single leaf, or an inner node), or 0 if no key of this
+    /// tree begins with `prefix`.
+    Node *findPrefixSubtree(const bsl::string_view& prefix) const;
+
+    /// Load into the specified `result` the leaves of this tree whose keys
+    /// begin with the specified `prefix` and that have the specified `k`
+    /// largest weights, in order of decreasing weight and, among leaves of
+    /// equal weight, increasing key; load all such leaves if there are
+    /// fewer than `k`.  The previous contents of `result` are discarded.
+    /// Temporary memory is supplied by the allocator of `result`.  If an
+    /// exception is thrown, `result` is unchanged.  The behavior is
+    /// undefined unless the weights of this tree are maintained (see
+    /// {Weights}).
+    void findTopWeighted(bsl::vector<Node *>     *result,
+                         const bsl::string_view&  prefix,
+                         bsl::size_t              k) const;
 
     /// Return the leaf of this tree having the smallest key, or 0 if this
     /// tree is empty.
