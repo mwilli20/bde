@@ -9,7 +9,7 @@
 
 /Hierarchical Synopsis
 /---------------------
- The 'bdlc' package currently has 32 components having 4 levels of physical
+ The 'bdlc' package currently has 35 components having 4 levels of physical
  dependency.  The list below shows the hierarchical ordering of the components.
  The order of components within each level is not architecturally significant,
  just alphabetical.
@@ -21,7 +21,8 @@
      bdlc_sortedvectormap
      bdlc_sortedvectorset
 
-  3. bdlc_compactedarray
+  3. bdlc_adaptiveradixtree
+     bdlc_compactedarray
      bdlc_flathashtable
      bdlc_indexmap_table                                              !PRIVATE!
      bdlc_linkedhashmap
@@ -30,7 +31,9 @@
      bdlc_perfecthashmap
      bdlc_sortedvectorimp
 
-  2. bdlc_bitarray
+  2. bdlc_adaptiveradixtree_imp                                       !PRIVATE!
+     bdlc_artkeyutil
+     bdlc_bitarray
      bdlc_flathashmap_cpp03                                           !PRIVATE!
      bdlc_flathashtable_groupcontrol                                  !PRIVATE!
      bdlc_hashtable
@@ -53,6 +56,15 @@
 
 /Component Synopsis
 /------------------
+: 'bdlc_adaptiveradixtree':
+:      Provide an ordered map keyed by byte strings using an ART.
+:
+: 'bdlc_adaptiveradixtree_imp':                                       !PRIVATE!
+:      Provide a type-independent adaptive radix tree implementation.
+:
+: 'bdlc_artkeyutil':
+:      Provide order-preserving byte-string encodings of numeric values.
+:
 : 'bdlc_bitarray':
 :      Provide a space-efficient, sequential container of boolean values.
 :
